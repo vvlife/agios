@@ -700,8 +700,10 @@ pub async fn handle_dispatch(
     let mut step_results = Vec::new();
     let mut total_tokens = 0u32;
     let mut context = String::new();
+    let (_dummy_tx, dummy_rx) = tokio::sync::mpsc::channel(1);
+    drop(dummy_rx);
     for step in &plan {
-        match dr.execute_step(&step.description, &context).await {
+        match dr.execute_step(&step.description, &context, step.id, &_dummy_tx).await {
             Ok((output, stats)) => {
                 let t = stats["tokens"]["total"].as_u64().unwrap_or(0) as u32;
                 total_tokens += t;
@@ -773,6 +775,9 @@ pub async fn handle_dispatch_stream(
                 }
                 crate::dispatch::DispatchStreamEvent::StepStart { step } => {
                     serde_json::json!({"type": "step_start", "step": step})
+                }
+                crate::dispatch::DispatchStreamEvent::Thinking { step_id, message } => {
+                    serde_json::json!({"type": "thinking", "step_id": step_id, "message": message})
                 }
                 crate::dispatch::DispatchStreamEvent::StepResult(sr) => {
                     serde_json::json!({"type": "step_result", "result": sr})

@@ -60,6 +60,9 @@ function addSteps(container, steps) {
     desc.className = 'desc';
     desc.textContent = s.description || s;
     row.appendChild(desc);
+    const progress = document.createElement('div');
+    progress.className = 'step-progress';
+    row.appendChild(progress);
     wrapper.appendChild(row);
     elMap.push(row);
   });
@@ -212,10 +215,22 @@ async function sendMessage(text) {
             msgLabel.textContent = '📋 Plan';
             stepEls = addSteps(msgBody, ev.steps || []);
             scrollBottom();
+          } else if (ev.type === 'thinking') {
+            const idx = ev.step_id;
+            if (idx && stepEls && stepEls[idx - 1]) {
+              const prog = stepEls[idx - 1].querySelector('.step-progress');
+              if (prog) {
+                prog.textContent = ev.message || '';
+                prog.className = 'step-progress active';
+              }
+              scrollBottom();
+            }
           } else if (ev.type === 'step_result') {
             const idx = ev.result?.step?.id;
             if (idx && stepEls && stepEls[idx - 1]) {
               stepEls[idx - 1].className = 'plan-step done';
+              const prog = stepEls[idx - 1].querySelector('.step-progress');
+              if (prog) { prog.className = 'step-progress done'; prog.textContent = ''; }
             }
           } else if (ev.type === 'final') {
             finalText = ev.content || ev.output || '';
@@ -465,6 +480,18 @@ async function activateModel(providerName, model) {
 
 async function renderSkills() {
   try {
+    // Rebuild tab pane structure if missing (e.g. after Marketplace)
+    let pane = document.getElementById('tab-skills');
+    if (!document.getElementById('skill-list')) {
+      pane.innerHTML = `<div id="skill-list"></div>
+        <div class="add-form">
+          <input id="new-skill-name" placeholder="Skill name" />
+          <input id="new-skill-desc" placeholder="Description" />
+          <button id="add-skill-btn">+ Add</button>
+        </div>`;
+      document.getElementById('add-skill-btn').addEventListener('click', addSkillHandler);
+    }
+
     const res = await fetch('/api/skills');
     const skills = await res.json();
     const list = document.getElementById('skill-list');
@@ -494,6 +521,19 @@ async function renderSkills() {
       });
     }
   } catch (_) {}
+}
+
+async function addSkillHandler() {
+  const name = document.getElementById('new-skill-name').value.trim();
+  const description = document.getElementById('new-skill-desc').value.trim();
+  if (!name) return;
+  await fetch('/api/skills', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, description, instructions: 'Perform ' + description, tools: []}),
+  });
+  document.getElementById('new-skill-name').value = '';
+  document.getElementById('new-skill-desc').value = '';
+  renderSkills();
 }
 
 // ── Skill Marketplace ──
@@ -684,17 +724,8 @@ async function importSkillUrl(url) {
   }
 }
 
-document.getElementById('add-skill-btn').addEventListener('click', async function() {
-  const name = document.getElementById('new-skill-name').value.trim();
-  const description = document.getElementById('new-skill-desc').value.trim();
-  if (!name) return;
-  await fetch('/api/skills', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name, description, instructions: 'Perform ' + description, tools: []}),
-  });
-  document.getElementById('new-skill-name').value = '';
-  document.getElementById('new-skill-desc').value = '';
-  renderSkills();
+document.addEventListener('click', function(e) {
+  if (e.target.id === 'add-skill-btn') addSkillHandler();
 });
 
 async function deleteSkill(name) {

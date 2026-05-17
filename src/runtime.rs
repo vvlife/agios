@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
+use tokio::sync::mpsc;
 use tracing::info;
 use uuid::Uuid;
 
@@ -24,6 +25,7 @@ pub struct AgentRuntime {
     pub step: u32,
     total_prompt_tokens: u32,
     total_completion_tokens: u32,
+    progress_tx: Option<mpsc::Sender<String>>,
 }
 
 impl AgentRuntime {
@@ -40,9 +42,15 @@ impl AgentRuntime {
             step: 0,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            progress_tx: None,
         };
         rt.register_default_tools();
         rt
+    }
+
+    pub fn with_progress(mut self, tx: mpsc::Sender<String>) -> Self {
+        self.progress_tx = Some(tx);
+        self
     }
 
     fn register_tool(&mut self, def: ToolDef, handler: ToolHandler) {
@@ -131,6 +139,7 @@ impl AgentRuntime {
             step,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            progress_tx: None,
         };
         rt.register_default_tools();
         rt
@@ -147,6 +156,7 @@ impl AgentRuntime {
                 break;
             }
             show_spinner(true);
+            self.send_progress("💭 Thinking...").await;
             let response = self.provider.chat(&self.messages, &self.tools).await;
             show_spinner(false);
             let response = response?;
@@ -171,10 +181,28 @@ impl AgentRuntime {
                         break;
                     }
                     info!("Tool call: {} ({})", tc.function.name, tc.id);
+                    let args_preview: String = serde_json::from_str::<serde_json::Value>(&tc.function.arguments)
+                        .ok()
+                        .and_then(|v| {
+                            let s = match v.get("path").or_else(|| v.get("command")).or_else(|| v.get("url")).or_else(|| v.get("thought")) {
+                                Some(val) => val.as_str().unwrap_or("").to_string(),
+                                None => v.to_string(),
+                            };
+                            Some(s)
+                        })
+                        .unwrap_or_default();
+                    let preview = if args_preview.len() > 80 {
+                        format!("{}…", &args_preview[..80])
+                    } else {
+                        args_preview
+                    };
+                    self.send_progress(&format!("🛠  {}: {}", tc.function.name, preview)).await;
                     let result = match self.execute_tool(&tc).await {
                         Ok(r) => r,
                         Err(e) => format!("Error: {}", e),
                     };
+                    let result_len = result.len();
+                    self.send_progress(&format!("✅ {} → {} chars", tc.function.name, result_len)).await;
                     self.messages.push(Message::tool(
                         result,
                         tc.id.clone(),
@@ -207,6 +235,12 @@ impl AgentRuntime {
             anyhow::anyhow!("Unknown tool: {}", call.function.name)
         })?;
         handler(call.function.arguments.clone()).await
+    }
+
+    async fn send_progress(&self, msg: &str) {
+        if let Some(tx) = &self.progress_tx {
+            tx.send(msg.to_string()).await.ok();
+        }
     }
 
     pub fn stats(&self) -> serde_json::Value {

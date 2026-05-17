@@ -43,6 +43,7 @@ pub struct DispatchStats {
 pub enum DispatchStreamEvent {
     Plan { steps: Vec<PlanStep> },
     StepStart { step: PlanStep },
+    Thinking { step_id: usize, message: String },
     StepResult(StepResult),
     Final { output: String },
     Error { message: String },
@@ -135,7 +136,7 @@ If the request is simple (e.g. just asking a question), output a single step tha
         Ok(steps)
     }
 
-    pub async fn execute_step(&self, description: &str, previous_context: &str) -> Result<(String, serde_json::Value)> {
+    pub async fn execute_step(&self, description: &str, previous_context: &str, step_id: usize, dispatch_tx: &tokio::sync::mpsc::Sender<DispatchStreamEvent>) -> Result<(String, serde_json::Value)> {
         let mut config = AgentConfig {
             model: self.model.clone(),
             ..Default::default()
@@ -147,7 +148,15 @@ If the request is simple (e.g. just asking a question), output a single step tha
         };
         config.system_prompt = context.clone();
         let provider = self.make_provider();
-        let mut rt = AgentRuntime::new(config, provider, self.storage.clone());
+        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel::<String>(64);
+        let forward_tx = dispatch_tx.clone();
+        let forward_step = step_id;
+        tokio::spawn(async move {
+            while let Some(msg) = progress_rx.recv().await {
+                forward_tx.send(DispatchStreamEvent::Thinking { step_id: forward_step, message: msg }).await.ok();
+            }
+        });
+        let mut rt = AgentRuntime::new(config, provider, self.storage.clone()).with_progress(progress_tx);
         let result = rt.run(&context).await?;
         Ok((result, rt.stats()))
     }
@@ -183,7 +192,7 @@ If the request is simple (e.g. just asking a question), output a single step tha
         let mut context = String::new();
         for step in &plan {
             tx.send(DispatchStreamEvent::StepStart { step: step.clone() }).await.ok();
-            match self.execute_step(&step.description, &context).await {
+            match self.execute_step(&step.description, &context, step.id, &tx).await {
                 Ok((output, stats)) => {
                     context.push_str(&format!("Step {}: {}\nOutput: {}\n\n", step.id, step.description, output));
                     let sr = StepResult { step: step.clone(), success: true, output, stats };

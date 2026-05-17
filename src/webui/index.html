@@ -71,9 +71,12 @@
   .msg .text { line-height: 1.6; white-space: pre-wrap; word-break: break-word; font-size: 14px; }
 
   .msg .plan-steps { margin-top: 6px; }
-  .msg .plan-step { display: flex; gap: 10px; padding: 6px 10px; margin-bottom: 4px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); font-size: 13px; align-items: flex-start; }
+  .msg .plan-step { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 10px; margin-bottom: 4px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); font-size: 13px; align-items: flex-start; }
   .msg .plan-step .num { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
   .msg .plan-step .desc { flex: 1; padding-top: 3px; }
+  .msg .plan-step .step-progress { flex-basis: 100%; font-size: 11px; color: var(--accent); margin: -4px 0 2px 32px; min-height: 0; transition: min-height 0.2s, opacity 0.2s; opacity: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .msg .plan-step .step-progress.active { opacity: 1; min-height: 1.4em; }
+  .msg .plan-step .step-progress.done { opacity: 0; min-height: 0; }
   .msg .plan-step.done .num { background: var(--green); }
   .msg .plan-step.failed .num { background: var(--red); }
 
