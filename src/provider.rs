@@ -9,12 +9,23 @@ pub struct ProviderConfig {
     pub api_key: String,
     pub base_url: String,
     pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
     #[serde(rename = "type", default = "default_provider_type")]
     pub provider_type: String,
     #[serde(default)]
     pub options: ProviderOptions,
     #[serde(default)]
     pub default: bool,
+}
+
+impl ProviderConfig {
+    pub fn available_models(&self) -> Vec<&str> {
+        match &self.models {
+            Some(ms) if !ms.is_empty() => ms.iter().map(|s| s.as_str()).collect(),
+            _ => vec![&self.model],
+        }
+    }
 }
 
 fn default_provider_type() -> String {
@@ -78,6 +89,10 @@ pub fn get_default_provider(providers: &[ProviderConfig]) -> Option<&ProviderCon
 
 pub fn find_provider<'a>(providers: &'a [ProviderConfig], name: &str) -> Option<&'a ProviderConfig> {
     providers.iter().find(|p| p.name == name)
+}
+
+pub fn find_provider_mut<'a>(providers: &'a mut [ProviderConfig], name: &str) -> Option<&'a mut ProviderConfig> {
+    providers.iter_mut().find(|p| p.name == name)
 }
 
 pub fn list_providers_display(providers: &[ProviderConfig]) {

@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderValue, Method};
 use axum::response::Html;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
@@ -15,11 +15,12 @@ use tokio_stream::wrappers::ReceiverStream;
 use tower_http::cors::CorsLayer;
 
 use crate::dispatch::DispatchRuntime;
+use crate::llm::LLMProvider;
 use crate::llm::OpenAIProvider;
 use crate::provider::{self, ProviderConfig, ProviderOptions};
 use crate::runtime::AgentRuntime;
+use crate::skill as skill_mgr;
 use crate::storage::Storage;
-use crate::llm::LLMProvider;
 use crate::types::{AgentConfig, Message};
 
 #[derive(Clone)]
@@ -216,37 +217,333 @@ pub async fn handle_switch_provider(
     }
 }
 
+// ── Provider CRUD ──
+
+#[derive(Deserialize)]
+pub struct ProviderCreateRequest {
+    pub name: String,
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+    pub provider_type: Option<String>,
+    pub default: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct ProviderUpdateRequest {
+    pub api_key: Option<String>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub provider_type: Option<String>,
+    pub default: Option<bool>,
+}
+
+pub async fn handle_create_provider(
+    Json(req): Json<ProviderCreateRequest>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    if providers.iter().any(|p| p.name == req.name) {
+        return Json(serde_json::json!({"ok": false, "error": "Provider already exists"}));
+    }
+    let is_default = req.default.unwrap_or(providers.is_empty());
+    let p = ProviderConfig {
+        name: req.name,
+        api_key: req.api_key,
+        base_url: req.base_url,
+        model: req.model.clone(),
+        models: Some(vec![req.model]),
+        provider_type: req.provider_type.unwrap_or_else(|| "openai-compatible".into()),
+        options: ProviderOptions::default(),
+        default: is_default,
+    };
+    providers.push(p);
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn handle_update_provider(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    Json(req): Json<ProviderUpdateRequest>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    if !providers.iter().any(|p| p.name == name) {
+        return Json(serde_json::json!({"ok": false, "error": "Provider not found"}));
+    }
+    let set_default = req.default;
+    providers = providers.into_iter().map(|mut p| {
+        if p.name == name {
+            if let Some(v) = &req.api_key { p.api_key = v.clone(); }
+            if let Some(v) = &req.base_url { p.base_url = v.clone(); }
+            if let Some(v) = &req.model { p.model = v.clone(); }
+            if let Some(v) = &req.provider_type { p.provider_type = v.clone(); }
+            if let Some(v) = set_default { p.default = v; }
+        } else if set_default == Some(true) {
+            p.default = false;
+        }
+        p
+    }).collect();
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn handle_delete_provider(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    let len_before = providers.len();
+    providers.retain(|p| p.name != name);
+    if providers.len() == len_before {
+        return Json(serde_json::json!({"ok": false, "error": "Provider not found"}));
+    }
+    if !providers.iter().any(|p| p.default) {
+        if let Some(first) = providers.first_mut() {
+            first.default = true;
+        }
+    }
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true, "providers_remaining": providers.len()}))
+}
+
+// ── Model management ──
+
+#[derive(Deserialize)]
+pub struct ModelAddRequest {
+    pub model: String,
+}
+
+pub async fn handle_add_model(
+    axum::extract::Path(provider_name): axum::extract::Path<String>,
+    Json(req): Json<ModelAddRequest>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    let idx = providers.iter().position(|p| p.name == provider_name);
+    let idx = match idx {
+        Some(i) => i,
+        None => return Json(serde_json::json!({"ok": false, "error": "Provider not found"})),
+    };
+    let models = providers[idx].models.get_or_insert_with(Vec::new);
+    if !models.contains(&req.model) {
+        models.push(req.model.clone());
+    }
+    let models_out = models.clone();
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true, "models": models_out}))
+}
+
+pub async fn handle_remove_model(
+    axum::extract::Path(provider_name): axum::extract::Path<String>,
+    Json(req): Json<ModelAddRequest>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    let p = match provider::find_provider_mut(&mut providers, &provider_name) {
+        Some(p) => p,
+        None => return Json(serde_json::json!({"ok": false, "error": "Provider not found"})),
+    };
+    let model = &req.model;
+    if let Some(models) = &mut p.models {
+        models.retain(|m| m != model);
+    }
+    if p.model == *model {
+        if let Some(models) = &p.models {
+            p.model = models.first().cloned().unwrap_or_default();
+        }
+    }
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+pub struct SetModelRequest {
+    pub model: String,
+}
+
+pub async fn handle_set_active_model(
+    axum::extract::Path(provider_name): axum::extract::Path<String>,
+    Json(req): Json<SetModelRequest>,
+) -> Json<serde_json::Value> {
+    let mut providers = provider::load_providers().unwrap_or_default();
+    let p = match provider::find_provider_mut(&mut providers, &provider_name) {
+        Some(p) => p,
+        None => return Json(serde_json::json!({"ok": false, "error": "Provider not found"})),
+    };
+    p.model = req.model.clone();
+    provider::save_providers(&providers).ok();
+    Json(serde_json::json!({"ok": true, "model": req.model}))
+}
+
+// ── Skills CRUD ──
+
+#[derive(Serialize)]
+pub struct SkillItem {
+    pub name: String,
+    pub description: String,
+    pub default: bool,
+    pub tool_count: usize,
+}
+
+#[derive(Deserialize)]
+pub struct SkillCreateRequest {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub tools: Option<Vec<crate::types::ToolDef>>,
+    pub default: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct SkillUpdateRequest {
+    pub description: Option<String>,
+    pub instructions: Option<String>,
+    pub tools: Option<Vec<crate::types::ToolDef>>,
+    pub default: Option<bool>,
+}
+
+pub async fn handle_list_skills() -> Json<Vec<SkillItem>> {
+    let skills = skill_mgr::load_skills().unwrap_or_default();
+    let items: Vec<SkillItem> = skills.into_iter().map(|s| SkillItem {
+        name: s.name,
+        description: s.description,
+        default: s.default,
+        tool_count: s.tools.len(),
+    }).collect();
+    Json(items)
+}
+
+pub async fn handle_get_skill(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Json<serde_json::Value> {
+    match skill_mgr::load_skill(&name) {
+        Ok(skill) => Json(serde_json::json!({
+            "ok": true,
+            "skill": {
+                "name": skill.name,
+                "description": skill.description,
+                "instructions": skill.instructions,
+                "tools": skill.tools,
+                "default": skill.default,
+            }
+        })),
+        Err(_) => Json(serde_json::json!({"ok": false, "error": "Skill not found"})),
+    }
+}
+
+pub async fn handle_create_skill(
+    Json(req): Json<SkillCreateRequest>,
+) -> Json<serde_json::Value> {
+    let skills = skill_mgr::load_skills().unwrap_or_default();
+    if skills.iter().any(|s| s.name == req.name) {
+        return Json(serde_json::json!({"ok": false, "error": "Skill already exists"}));
+    }
+    let is_default = req.default.unwrap_or(skills.is_empty());
+    let skill = skill_mgr::Skill {
+        name: req.name,
+        description: req.description,
+        instructions: req.instructions,
+        tools: req.tools.unwrap_or_default(),
+        default: is_default,
+    };
+    skill_mgr::save_skill(&skill).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn handle_update_skill(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    Json(req): Json<SkillUpdateRequest>,
+) -> Json<serde_json::Value> {
+    let mut skill = match skill_mgr::load_skill(&name) {
+        Ok(s) => s,
+        Err(_) => return Json(serde_json::json!({"ok": false, "error": "Skill not found"})),
+    };
+    if let Some(v) = req.description { skill.description = v; }
+    if let Some(v) = req.instructions { skill.instructions = v; }
+    if let Some(v) = req.tools { skill.tools = v; }
+    if let Some(v) = req.default {
+        let mut skills = skill_mgr::load_skills().unwrap_or_default();
+        for s in skills.iter_mut() { s.default = false; }
+        for s in &skills { skill_mgr::save_skill(s).ok(); }
+        skill.default = v;
+    }
+    skill_mgr::save_skill(&skill).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn handle_delete_skill(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Json<serde_json::Value> {
+    skill_mgr::delete_skill(&name).ok();
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn handle_set_default_skill(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Json<serde_json::Value> {
+    let skills = skill_mgr::load_skills().unwrap_or_default();
+    if !skills.iter().any(|s| s.name == name) {
+        return Json(serde_json::json!({"ok": false, "error": "Skill not found"}));
+    }
+    for s in &skills {
+        let mut updated = s.clone();
+        updated.default = s.name == name;
+        skill_mgr::save_skill(&updated).ok();
+    }
+    Json(serde_json::json!({"ok": true}))
+}
+
 pub async fn handle_sessions(State(state): State<Arc<Mutex<AppState>>>) -> Json<Vec<serde_json::Value>> {
     let state = state.lock().await;
     let sessions = state.storage.list_sessions().unwrap_or_default();
     let list: Vec<serde_json::Value> = sessions
         .into_iter()
         .map(|(id, agent, created, status)| {
-            let preview = state.storage.latest_checkpoint(&id).ok().flatten().and_then(|(_, data)| {
-                serde_json::from_slice::<Vec<Message>>(&data).ok().and_then(|msgs| {
-                    msgs.iter()
-                        .filter(|m| m.role == "user")
-                        .find(|m| {
-                            let t = m.content.trim();
-                            !t.starts_with("Your task:") && !t.starts_with("Original request:")
-                        })
-                        .or_else(|| msgs.iter().find(|m| m.role == "user"))
-                        .map(|m| {
-                            let t = m.content.trim()
-                                .trim_start_matches("Your task:\n\n")
-                                .trim_start_matches("Original request:\n")
-                                .split("\n\nPrevious steps")
-                                .next()
-                                .unwrap_or("")
-                                .trim();
-                            if t.len() > 80 { format!("{}…", &t[..80]) } else { t.to_string() }
-                        })
-                })
-            }).unwrap_or_default();
+            let preview = state.storage.latest_checkpoint(&id).ok().flatten()
+                .and_then(|(_, data)| serde_json::from_slice::<Vec<Message>>(&data).ok())
+                .map(|msgs| extract_preview(&msgs, 80))
+                .unwrap_or_default();
             serde_json::json!({"id": id, "agent": agent, "created": created, "status": status, "preview": preview})
         })
         .collect();
     Json(list)
+}
+
+fn extract_user_content(content: &str) -> String {
+    let t = content.trim();
+    if let Some(rest) = t.strip_prefix("Your task:\n\n") {
+        rest.split("\n\n").next().unwrap_or("").trim().to_string()
+    } else if let Some(rest) = t.strip_prefix("Original request:\n") {
+        rest.trim().to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn extract_preview(messages: &[Message], length: usize) -> String {
+    let preview = messages.iter()
+        .filter(|m| m.role == "user")
+        .find_map(|m| {
+            let t = m.content.trim();
+            if t.starts_with("Your task:\n\n") {
+                t.strip_prefix("Your task:\n\n")
+                    .and_then(|r| r.split("\n\n").next())
+                    .map(|s| s.trim().to_string())
+            } else if !t.starts_with("Original request:") {
+                Some(t.to_string())
+            } else {
+                None
+            }
+        })
+        .or_else(|| messages.iter().find_map(|m| {
+            if m.role == "assistant" && !m.content.trim().is_empty() && m.tool_calls.is_none() {
+                Some(m.content.trim().to_string())
+            } else {
+                None
+            }
+        }))
+        .unwrap_or_default();
+    if preview.len() > length {
+        format!("{}…", &preview[..length])
+    } else {
+        preview
+    }
 }
 
 pub async fn handle_session_messages(
@@ -259,15 +556,21 @@ pub async fn handle_session_messages(
             let list: Vec<serde_json::Value> = messages.into_iter()
                 .filter(|m| {
                     if m.role == "user" {
-                        let t = m.content.trim();
-                        !t.starts_with("Your task:") && !t.starts_with("Original request:")
+                        !m.content.trim().is_empty()
                     } else if m.role == "assistant" {
                         !m.content.trim().is_empty() && m.tool_calls.is_none()
                     } else {
                         false
                     }
                 })
-                .map(|m| serde_json::json!({"role": m.role, "content": m.content}))
+                .map(|m| {
+                    let content = if m.role == "user" {
+                        extract_user_content(&m.content)
+                    } else {
+                        m.content.clone()
+                    };
+                    serde_json::json!({"role": m.role, "content": content})
+                })
                 .collect();
             return Json(list);
         }
@@ -452,7 +755,7 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
 
     let cors = CorsLayer::new()
         .allow_origin("*".parse::<HeaderValue>().unwrap())
-        .allow_methods([Method::GET, Method::POST])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([axum::http::header::CONTENT_TYPE]);
 
     let app = Router::new()
@@ -466,6 +769,18 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .route("/api/status", get(handle_status))
         .route("/api/providers", get(handle_providers))
         .route("/api/provider", post(handle_switch_provider))
+        .route("/api/providers", post(handle_create_provider))
+        .route("/api/providers/:name", put(handle_update_provider))
+        .route("/api/providers/:name", delete(handle_delete_provider))
+        .route("/api/providers/:name/models", post(handle_add_model))
+        .route("/api/providers/:name/models/remove", post(handle_remove_model))
+        .route("/api/providers/:name/models/activate", post(handle_set_active_model))
+        .route("/api/skills", get(handle_list_skills))
+        .route("/api/skills", post(handle_create_skill))
+        .route("/api/skills/:name", get(handle_get_skill))
+        .route("/api/skills/:name", put(handle_update_skill))
+        .route("/api/skills/:name", delete(handle_delete_skill))
+        .route("/api/skills/:name/default", post(handle_set_default_skill))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/sessions/:id", get(handle_session_messages))
         .layer(cors)
@@ -474,7 +789,7 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
     let addr = format!("0.0.0.0:{}", cfg.port);
     println!("🌐 AGIOS Web UI: http://localhost:{}", cfg.port);
     println!("   Provider: {} | Model: {} | API: {}", cfg.provider_name, cfg.model, cfg.base_url);
-    println!("   API: POST /api/chat, POST /api/generate, POST /api/dispatch, POST /api/dispatch/stream, GET /api/status\n");
+    println!("   API: chat, generate, dispatch, dispatch/stream, providers, skills, sessions\n");
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(listener, app).await?;

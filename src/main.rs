@@ -5,6 +5,7 @@ mod dispatch;
 mod llm;
 mod provider;
 mod runtime;
+mod skill;
 mod storage;
 mod tui;
 mod types;
@@ -31,6 +32,19 @@ async fn main() -> anyhow::Result<()> {
             cli::LlmCommands::Add { name } => cli::cmd_llm_add(name)?,
             cli::LlmCommands::Remove { name } => cli::cmd_llm_remove(&name)?,
             cli::LlmCommands::Default { name } => cli::cmd_llm_default(&name)?,
+            cli::LlmCommands::Models { provider, command } => match command {
+                cli::ModelCommands::List => cli::cmd_model_list(&provider)?,
+                cli::ModelCommands::Add { model } => cli::cmd_model_add(&provider, &model)?,
+                cli::ModelCommands::Remove { model } => cli::cmd_model_remove(&provider, &model)?,
+                cli::ModelCommands::Set { model } => cli::cmd_model_set(&provider, &model)?,
+            },
+        },
+        cli::Commands::Skill { command } => match command {
+            cli::SkillCommands::List => cli::cmd_skill_list()?,
+            cli::SkillCommands::Show { name } => cli::cmd_skill_show(&name)?,
+            cli::SkillCommands::Add { name } => cli::cmd_skill_add(name)?,
+            cli::SkillCommands::Remove { name } => cli::cmd_skill_remove(&name)?,
+            cli::SkillCommands::Default { name } => cli::cmd_skill_default(&name)?,
         },
         cli::Commands::Run { input, provider, model, steps, resume } => {
             cli::cmd_run(input, provider, model, steps, resume).await?;

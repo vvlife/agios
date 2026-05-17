@@ -82,7 +82,7 @@ impl Storage {
     pub fn latest_checkpoint(&self, session_id: &str) -> Result<Option<(Checkpoint, Vec<u8>)>> {
         let db = self.db.lock().unwrap();
         let mut stmt = db.prepare(
-            "SELECT hash, parent, agent_id, session_id, step, message_count, timestamp, data FROM checkpoints WHERE session_id = ?1 ORDER BY step DESC LIMIT 1",
+            "SELECT hash, parent, agent_id, session_id, step, message_count, timestamp, data FROM checkpoints WHERE session_id = ?1 ORDER BY step DESC, rowid DESC LIMIT 1",
         )?;
         let mut rows = stmt.query(rusqlite::params![session_id])?;
         match rows.next()? {

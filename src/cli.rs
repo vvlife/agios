@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use crate::llm::OpenAIProvider;
 use crate::provider::{self, ProviderConfig, ProviderOptions};
 use crate::runtime::AgentRuntime;
+use crate::skill::{self as skill_mgr, Skill};
 use crate::storage::Storage;
 use crate::types::{AgentConfig, Message};
 
@@ -45,6 +46,12 @@ pub enum Commands {
     Llm {
         #[command(subcommand)]
         command: LlmCommands,
+    },
+
+    /// Manage skills
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommands,
     },
 
     /// Show AGIOS status
@@ -124,6 +131,69 @@ pub enum LlmCommands {
     /// Set the default provider
     Default {
         /// Provider name to set as default
+        name: String,
+    },
+
+    /// Manage models for a provider
+    Models {
+        /// Provider name
+        provider: String,
+
+        #[command(subcommand)]
+        command: ModelCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ModelCommands {
+    /// List all models for a provider
+    List,
+
+    /// Add a model to provider
+    Add {
+        /// Model ID to add
+        model: String,
+    },
+
+    /// Remove a model from provider
+    Remove {
+        /// Model ID to remove
+        model: String,
+    },
+
+    /// Set active model for provider
+    Set {
+        /// Model ID to set as active
+        model: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SkillCommands {
+    /// List all skills
+    List,
+
+    /// Show skill details
+    Show {
+        /// Skill name
+        name: String,
+    },
+
+    /// Create or edit a skill
+    Add {
+        /// Skill name
+        name: String,
+    },
+
+    /// Remove a skill
+    Remove {
+        /// Skill name to remove
+        name: String,
+    },
+
+    /// Set the default skill
+    Default {
+        /// Skill name to set as default
         name: String,
     },
 }
@@ -248,7 +318,8 @@ pub fn cmd_llm_add(name: Option<String>) -> Result<()> {
         name,
         api_key,
         base_url,
-        model,
+        model: model.clone(),
+        models: Some(vec![model]),
         provider_type: "openai-compatible".into(),
         options: ProviderOptions { fake_cc_system_prompt: fake_cc, thinking_type: thinking, max_retries, read_timeout },
         default: is_default,
@@ -373,6 +444,148 @@ fn print_stats(rt: &AgentRuntime) {
         s["tokens"]["prompt"].as_u64().unwrap_or(0),
         s["tokens"]["completion"].as_u64().unwrap_or(0),
         s["tokens"]["total"].as_u64().unwrap_or(0));
+}
+
+pub fn cmd_model_list(provider_name: &str) -> Result<()> {
+    let providers = provider::load_providers()?;
+    let p = provider::find_provider(&providers, provider_name)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", provider_name))?;
+    println!("Models for {} (active: {}):", provider_name, p.model);
+    for (i, m) in p.available_models().iter().enumerate() {
+        let active = if *m == p.model { " ← active" } else { "" };
+        println!("  {}. {}{}", i + 1, m, active);
+    }
+    Ok(())
+}
+
+pub fn cmd_model_add(provider_name: &str, model: &str) -> Result<()> {
+    let mut providers = provider::load_providers()?;
+    let p = provider::find_provider_mut(&mut providers, provider_name)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", provider_name))?;
+    let models = p.models.get_or_insert_with(Vec::new);
+    if !models.contains(&model.to_string()) {
+        models.push(model.to_string());
+    }
+    provider::save_providers(&providers)
+}
+
+pub fn cmd_model_remove(provider_name: &str, model: &str) -> Result<()> {
+    let mut providers = provider::load_providers()?;
+    let p = provider::find_provider_mut(&mut providers, provider_name)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", provider_name))?;
+    if let Some(models) = &mut p.models {
+        models.retain(|m| m != model);
+        if models.is_empty() {
+            p.models = None;
+        }
+    }
+    if p.model == model {
+        if let Some(models) = &p.models {
+            if let Some(first) = models.first() {
+                p.model = first.clone();
+            }
+        }
+    }
+    provider::save_providers(&providers)
+}
+
+pub fn cmd_model_set(provider_name: &str, model: &str) -> Result<()> {
+    let mut providers = provider::load_providers()?;
+    let p = provider::find_provider_mut(&mut providers, provider_name)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", provider_name))?;
+    p.model = model.to_string();
+    provider::save_providers(&providers)
+}
+
+pub fn cmd_skill_list() -> Result<()> {
+    let skills = skill_mgr::load_skills()?;
+    println!("Configured skills ({}):", skills.len());
+    skill_mgr::display_skills(&skills);
+    Ok(())
+}
+
+pub fn cmd_skill_show(name: &str) -> Result<()> {
+    let skill = skill_mgr::load_skill(name)?;
+    println!("Skill: {}", skill.name);
+    println!("Description: {}", skill.description);
+    println!("Instructions: {}", skill.instructions);
+    if !skill.tools.is_empty() {
+        println!("Tools:");
+        for t in &skill.tools {
+            println!("  - {}: {}", t.function.name, t.function.description);
+        }
+    }
+    Ok(())
+}
+
+pub fn cmd_skill_add(name: String) -> Result<()> {
+    let name = if name.is_empty() {
+        eprint!("Skill name: ");
+        let mut n = String::new();
+        std::io::stdin().read_line(&mut n).ok();
+        n.trim().to_string()
+    } else {
+        name
+    };
+    if name.is_empty() {
+        anyhow::bail!("Name is required");
+    }
+    eprint!("Description: ");
+    let mut description = String::new();
+    std::io::stdin().read_line(&mut description)?;
+    let description = description.trim().to_string();
+
+    eprint!("Instructions (multi-line, end with Ctrl+D or . on its own line):\n");
+    let mut instructions = String::new();
+    loop {
+        let mut line = String::new();
+        match std::io::stdin().read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let trimmed = line.trim();
+                if trimmed == "." && instructions.is_empty() {
+                    // readline finished
+                    break;
+                }
+                instructions.push_str(&line);
+            }
+            Err(_) => break,
+        }
+    }
+
+    let skills = skill_mgr::load_skills()?;
+    let is_default = skills.is_empty();
+    let skill = Skill {
+        name: name.clone(),
+        description,
+        instructions: instructions.trim().to_string(),
+        tools: Vec::new(),
+        default: is_default,
+    };
+    skill_mgr::save_skill(&skill)?;
+    println!("✓ Skill '{}' saved", name);
+    Ok(())
+}
+
+pub fn cmd_skill_remove(name: &str) -> Result<()> {
+    skill_mgr::delete_skill(name)?;
+    println!("✓ Skill '{}' removed", name);
+    Ok(())
+}
+
+pub fn cmd_skill_default(name: &str) -> Result<()> {
+    let mut skills = skill_mgr::load_skills()?;
+    if !skills.iter().any(|s| s.name == name) {
+        anyhow::bail!("Skill '{}' not found", name);
+    }
+    for s in skills.iter_mut() {
+        s.default = s.name == name;
+    }
+    for s in &skills {
+        skill_mgr::save_skill(s)?;
+    }
+    println!("✓ Skill '{}' set as default", name);
+    Ok(())
 }
 
 pub fn cmd_status(verbose: bool) -> Result<()> {

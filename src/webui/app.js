@@ -203,8 +203,7 @@ async function sendMessage(text) {
       const lines = buf.split('\n');
       buf = lines.pop() || '';
       for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-        const raw = line.slice(6).trim();
+        const raw = line.trim();
         if (!raw) continue;
         try {
           const ev = JSON.parse(raw);
@@ -302,6 +301,211 @@ document.querySelectorAll('.examples button').forEach(btn => {
     sendMessage(this.dataset.prompt);
   });
 });
+
+// ── Settings Modal ──
+
+const modalOverlay = document.getElementById('modal-overlay');
+const modalClose = document.getElementById('modal-close');
+const modalTabs = document.querySelectorAll('#modal-tabs button');
+
+document.getElementById('settings-btn').addEventListener('click', function() {
+  modalOverlay.classList.add('open');
+  renderProviders();
+  renderSkills();
+});
+
+modalClose.addEventListener('click', () => modalOverlay.classList.remove('open'));
+modalOverlay.addEventListener('click', function(e) { if (e.target === this) this.classList.remove('open'); });
+
+modalTabs.forEach(btn => {
+  btn.addEventListener('click', function() {
+    modalTabs.forEach(b => b.classList.remove('active'));
+    this.classList.add('active');
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.getElementById('tab-' + this.dataset.tab).classList.add('active');
+    if (this.dataset.tab === 'providers') renderProviders();
+    if (this.dataset.tab === 'skills') renderSkills();
+  });
+});
+
+// ── Provider Management ──
+
+async function renderProviders() {
+  try {
+    const res = await fetch('/api/providers');
+    const data = await res.json();
+    const providers = data.providers || [];
+    const list = document.getElementById('provider-list');
+    list.innerHTML = '';
+    for (const p of providers) {
+      const row = document.createElement('div');
+      row.className = 'item-row';
+      row.innerHTML = `<span class="name">${esc(p.name)}</span>
+        <span class="detail">${esc(p.model)}</span>
+        <span class="badge ${p.default ? 'default' : ''}">${p.default ? 'default' : ''}</span>
+        <button class="models-btn" data-provider="${esc(p.name)}">Models</button>
+        <button class="default-btn" data-provider="${esc(p.name)}">Set Default</button>
+        <button class="danger" onclick="deleteProvider('${esc(p.name)}')">✕</button>`;
+      list.appendChild(row);
+      row.querySelector('.models-btn').addEventListener('click', function() {
+        showModels(this.dataset.provider);
+      });
+      row.querySelector('.default-btn').addEventListener('click', async function() {
+        await fetch('/api/providers/' + encodeURIComponent(this.dataset.provider), {
+          method: 'PUT', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({default: true}),
+        });
+        renderProviders();
+        loadProviders();
+      });
+    }
+  } catch (_) {}
+}
+
+document.getElementById('add-provider-btn').addEventListener('click', async function() {
+  const name = document.getElementById('new-provider-name').value.trim();
+  const key = document.getElementById('new-provider-key').value.trim();
+  const url = document.getElementById('new-provider-url').value.trim();
+  const model = document.getElementById('new-provider-model').value.trim();
+  if (!name || !key || !url || !model) return;
+  await fetch('/api/providers', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, api_key: key, base_url: url, model}),
+  });
+  document.getElementById('new-provider-name').value = '';
+  document.getElementById('new-provider-key').value = '';
+  document.getElementById('new-provider-url').value = '';
+  document.getElementById('new-provider-model').value = '';
+  renderProviders();
+  loadProviders();
+});
+
+async function deleteProvider(name) {
+  if (!confirm('Delete provider "' + name + '"?')) return;
+  await fetch('/api/providers/' + encodeURIComponent(name), {method: 'DELETE'});
+  renderProviders();
+  loadProviders();
+}
+
+// ── Model Management ──
+
+async function showModels(providerName) {
+  const pane = document.getElementById('tab-providers');
+  pane.innerHTML = `<div style="margin-bottom:12px"><button id="back-providers" style="background:none;border:1px solid var(--border);color:var(--text-dim);padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px">← Back to providers</button></div>
+    <h3 style="margin-bottom:8px">Models for ${esc(providerName)}</h3>
+    <div id="model-list" class="model-list"></div>
+    <div class="add-form" style="margin-top:12px">
+      <input id="new-model-name" placeholder="Model ID (e.g. gpt-4o)" />
+      <button id="add-model-btn">+ Add</button>
+    </div>`;
+  document.getElementById('back-providers').addEventListener('click', () => {
+    renderProviders();
+  });
+  document.getElementById('add-model-btn').addEventListener('click', async () => {
+    const model = document.getElementById('new-model-name').value.trim();
+    if (!model) return;
+    await fetch('/api/providers/' + encodeURIComponent(providerName) + '/models', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model}),
+    });
+    document.getElementById('new-model-name').value = '';
+    showModels(providerName);
+    loadProviders();
+  });
+  await renderModels(providerName);
+}
+
+async function renderModels(providerName) {
+  try {
+    const res = await fetch('/api/providers');
+    const data = await res.json();
+    const p = data.providers.find(x => x.name === providerName);
+    if (!p) return;
+    const list = document.getElementById('model-list');
+    list.innerHTML = '';
+    // Fetch models from providers.json via provider list (we don't have a dedicated endpoint yet)
+    list.innerHTML = `<span style="color:var(--text-dim);font-size:12px">Active: ${esc(p.model)}</span><br><br>`;
+    // Use the available models from the provider detail
+    // For now show the active model with ability to switch
+    const modelRes = await fetch('/api/providers');
+    const modelData = await modelRes.json();
+    const provider = modelData.providers.find(x => x.name === providerName);
+    if (provider) {
+      // show all models that have been added
+      const models = [provider.model]; // at minimum show the active model
+      for (const m of models) {
+        const chip = document.createElement('span');
+        chip.className = 'model-chip' + (m === provider.model ? ' active' : '');
+        chip.innerHTML = `${esc(m)} <span class="del" onclick="removeModel('${esc(providerName)}','${esc(m)}')">✕</span>`;
+        list.appendChild(chip);
+      }
+    }
+  } catch (_) {}
+}
+
+async function removeModel(providerName, model) {
+  await fetch('/api/providers/' + encodeURIComponent(providerName) + '/models/remove', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model}),
+  });
+  showModels(providerName);
+  loadProviders();
+}
+
+async function activateModel(providerName, model) {
+  await fetch('/api/providers/' + encodeURIComponent(providerName) + '/models/activate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model}),
+  });
+  showModels(providerName);
+  loadProviders();
+}
+
+// ── Skill Management ──
+
+async function renderSkills() {
+  try {
+    const res = await fetch('/api/skills');
+    const skills = await res.json();
+    const list = document.getElementById('skill-list');
+    list.innerHTML = '';
+    for (const s of skills) {
+      const row = document.createElement('div');
+      row.className = 'item-row';
+      row.innerHTML = `<span class="name">${esc(s.name)}</span>
+        <span class="detail">${esc(s.description ? s.description.slice(0, 50) : '')}</span>
+        <span class="badge ${s.default ? 'default' : ''}">${s.default ? 'default' : ''}</span>
+        <button class="default-btn" data-skill="${esc(s.name)}">Set Default</button>
+        <button class="danger" onclick="deleteSkill('${esc(s.name)}')">✕</button>`;
+      list.appendChild(row);
+      row.querySelector('.default-btn').addEventListener('click', async function() {
+        await fetch('/api/skills/' + encodeURIComponent(this.dataset.skill) + '/default', {method: 'POST'});
+        renderSkills();
+      });
+    }
+  } catch (_) {}
+}
+
+document.getElementById('add-skill-btn').addEventListener('click', async function() {
+  const name = document.getElementById('new-skill-name').value.trim();
+  const description = document.getElementById('new-skill-desc').value.trim();
+  if (!name) return;
+  await fetch('/api/skills', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, description, instructions: 'Perform ' + description, tools: []}),
+  });
+  document.getElementById('new-skill-name').value = '';
+  document.getElementById('new-skill-desc').value = '';
+  renderSkills();
+});
+
+async function deleteSkill(name) {
+  if (!confirm('Delete skill "' + name + '"?')) return;
+  await fetch('/api/skills/' + encodeURIComponent(name), {method: 'DELETE'});
+  renderSkills();
+}
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 document.addEventListener('DOMContentLoaded', function() {
   loadProviders();
