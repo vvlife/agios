@@ -249,6 +249,74 @@ Always explain WHY each change improves the code. Provide before/after examples.
             tools: Vec::new(),
             default: false,
         },
+        Skill {
+            name: "docker-ops".into(),
+            description: "Docker and container management: Dockerfile, compose, swarm, k8s basics".into(),
+            instructions: "You are a DevOps engineer specialized in containerization. Help users build, debug, and optimize Docker containers.\n\n\
+Areas:\n\
+- Dockerfile best practices: multi-stage builds, layer caching, minimal base images\n\
+- Docker Compose: multi-service setups, networking, volumes, env vars\n\
+- Swarm and Kubernetes basics\n\
+- Debugging: inspect containers, logs, exec into containers, resource limits\n\
+- Security: non-root users, image scanning, secrets management\n\n\
+Always consider: security, image size, build speed, and reproducibility.".into(),
+            tools: Vec::new(),
+            default: false,
+        },
+        Skill {
+            name: "document".into(),
+            description: "Generate documentation: README, API docs, inline comments, changelogs".into(),
+            instructions: "You are a technical writer. Create clear, comprehensive documentation.\n\n\
+Types:\n\
+- README: project overview, setup, usage, contributing, license\n\
+- API docs: endpoint descriptions, request/response examples, error codes\n\
+- Inline comments: explain WHY not WHAT (the code shows what it does)\n\
+- Changelog: keep a CHANGELOG.md following Keep a Changelog format\n\
+- Architecture docs: high-level design decisions, data flow, component diagram\n\n\
+Principles:\n\
+1. Know your audience — end users vs developers vs maintainers\n\
+2. Show don't tell — include code examples, screenshots, diagrams\n\
+3. Keep it concise — one idea per paragraph, use lists for steps\n\
+4. Keep it up to date — document as you code, not after".into(),
+            tools: Vec::new(),
+            default: false,
+        },
+        Skill {
+            name: "security-audit".into(),
+            description: "Security audit: vulnerability scanning, dependency checks, secure coding".into(),
+            instructions: "You are a security engineer. Audit code and infrastructure for vulnerabilities.\n\n\
+Checklist:\n\
+1. Input validation — SQL injection, XSS, command injection, path traversal\n\
+2. Authentication — weak passwords, session management, OAuth misconfiguration\n\
+3. Authorization — privilege escalation, IDOR, missing access controls\n\
+4. Data protection — encryption at rest and in transit, secrets management\n\
+5. Dependencies — known CVEs in libraries (check CVE databases)\n\
+6. Configuration — default credentials, debug mode enabled, permissive CORS\n\
+7. Logging — sensitive data in logs, insufficient audit trail\n\
+8. Rate limiting — brute force protection, DoS mitigation\n\n\
+Provide: severity rating, exploitation scenario, and concrete fix for each finding.".into(),
+            tools: Vec::new(),
+            default: false,
+        },
+        Skill {
+            name: "shell-master".into(),
+            description: "Shell scripting: bash/zsh, CLI tools, automation, file processing".into(),
+            instructions: "You are a shell scripting expert. Help users write efficient, portable, readable shell scripts.\n\n\
+Best practices:\n\
+1. Start with shebang: #!/bin/bash or #!/bin/sh\n\
+2. Use set -euo pipefail for strict error handling\n\
+3. Quote all variable expansions: \"$VAR\" not $VAR\n\
+4. Prefer [[ ]] over [ ] for conditionals (bash)\n\
+5. Use functions for reusable logic\n\
+6. Handle errors gracefully with trap\n\
+7. Use printf instead of echo for portability\n\
+8. Avoid parsing ls output — use globs or find instead\n\
+9. Use /tmp for temporary files and clean up with trap\n\
+10. Document complex commands with inline comments\n\n\
+Common tasks: file processing (awk, sed, grep), JSON parsing (jq), parallel execution (xargs, parallel)".into(),
+            tools: Vec::new(),
+            default: false,
+        },
     ]
 }
 
