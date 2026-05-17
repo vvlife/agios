@@ -469,6 +469,16 @@ async function renderSkills() {
     const skills = await res.json();
     const list = document.getElementById('skill-list');
     list.innerHTML = '';
+
+    // Marketplace button
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px';
+    headerRow.innerHTML = `<span style="font-weight:600;font-size:13px">Installed (${skills.length})</span>
+      <button id="marketplace-btn" style="background:none;border:1px solid var(--border);color:var(--accent);padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px;font-family:var(--font)">🔍 Marketplace</button>`;
+    list.appendChild(headerRow);
+
+    document.getElementById('marketplace-btn').addEventListener('click', showMarketplace);
+
     for (const s of skills) {
       const row = document.createElement('div');
       row.className = 'item-row';
@@ -484,6 +494,90 @@ async function renderSkills() {
       });
     }
   } catch (_) {}
+}
+
+// ── Skill Marketplace ──
+
+async function showMarketplace() {
+  const pane = document.getElementById('tab-skills');
+  pane.innerHTML = `<div style="margin-bottom:12px"><button id="back-skills" style="background:none;border:1px solid var(--border);color:var(--text-dim);padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px">← Back to skills</button></div>
+    <h3 style="margin-bottom:8px">Skill Marketplace</h3>
+    <p style="color:var(--text-dim);font-size:12px;margin-bottom:12px">Search GitHub for AGIOS skills or import from any URL.</p>
+    <div class="add-form" style="margin-bottom:12px">
+      <input id="search-query" placeholder="Search skills..." style="flex:3" />
+      <button id="search-btn">Search</button>
+    </div>
+    <div id="marketplace-results"></div>
+    <hr style="border-color:var(--border);margin:16px 0">
+    <p style="color:var(--text-dim);font-size:12px;margin-bottom:6px">Or import from a direct URL:</p>
+    <div class="add-form">
+      <input id="import-url" placeholder="https://raw.githubusercontent.com/.../skill.json" style="flex:3" />
+      <button id="import-btn">Import</button>
+    </div>`;
+
+  document.getElementById('back-skills').addEventListener('click', () => {
+    renderSkills();
+  });
+
+  document.getElementById('search-btn').addEventListener('click', async () => {
+    const query = document.getElementById('search-query').value.trim();
+    if (!query) return;
+    const resultsDiv = document.getElementById('marketplace-results');
+    resultsDiv.innerHTML = '<p style="color:var(--text-dim);font-size:12px">Searching...</p>';
+    try {
+      const res = await fetch('/api/skills/search', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query}),
+      });
+      const results = await res.json();
+      if (results.length === 0) {
+        resultsDiv.innerHTML = '<p style="color:var(--text-dim);font-size:12px">No skills found. Try a different query.</p>';
+        return;
+      }
+      resultsDiv.innerHTML = '';
+      for (const r of results) {
+        const row = document.createElement('div');
+        row.className = 'item-row';
+        row.innerHTML = `<span class="name">${esc(r.name)}</span>
+          <span class="detail">${esc(r.description ? r.description.slice(0, 60) : '')}</span>
+          <button class="install-btn" data-url="${esc(r.url)}">Install</button>`;
+        resultsDiv.appendChild(row);
+        row.querySelector('.install-btn').addEventListener('click', async function() {
+          this.textContent = '...';
+          this.disabled = true;
+          await importSkill(this.dataset.url);
+          this.textContent = '✓';
+        });
+      }
+    } catch (_) {
+      resultsDiv.innerHTML = '<p style="color:var(--red);font-size:12px">Search failed.</p>';
+    }
+  });
+
+  document.getElementById('import-btn').addEventListener('click', async () => {
+    const url = document.getElementById('import-url').value.trim();
+    if (!url) return;
+    await importSkill(url);
+    document.getElementById('import-url').value = '';
+  });
+}
+
+async function importSkill(url) {
+  try {
+    const res = await fetch('/api/skills/import', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url}),
+    });
+    const data = await res.json();
+    if (data.ok && data.skill) {
+      showMarketplace();
+      renderSkills();
+    } else {
+      alert('Import failed: ' + (data.error || 'unknown error'));
+    }
+  } catch (_) {
+    alert('Import failed: network error');
+  }
 }
 
 document.getElementById('add-skill-btn').addEventListener('click', async function() {

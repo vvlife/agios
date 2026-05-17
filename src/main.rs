@@ -45,6 +45,8 @@ async fn main() -> anyhow::Result<()> {
             cli::SkillCommands::Add { name } => cli::cmd_skill_add(name)?,
             cli::SkillCommands::Remove { name } => cli::cmd_skill_remove(&name)?,
             cli::SkillCommands::Default { name } => cli::cmd_skill_default(&name)?,
+            cli::SkillCommands::Search { query } => cli::cmd_skill_search(query).await?,
+            cli::SkillCommands::Install { source } => cli::cmd_skill_install(source).await?,
         },
         cli::Commands::Run { input, provider, model, steps, resume } => {
             cli::cmd_run(input, provider, model, steps, resume).await?;

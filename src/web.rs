@@ -489,6 +489,38 @@ pub async fn handle_set_default_skill(
     Json(serde_json::json!({"ok": true}))
 }
 
+#[derive(Deserialize)]
+pub struct SkillSearchRequest {
+    pub query: String,
+}
+
+pub async fn handle_search_skills(
+    Json(req): Json<SkillSearchRequest>,
+) -> Json<Vec<skill_mgr::SkillCatalogItem>> {
+    let results = skill_mgr::search_github(&req.query).await.unwrap_or_default();
+    Json(results)
+}
+
+#[derive(Deserialize)]
+pub struct SkillImportRequest {
+    pub url: String,
+}
+
+pub async fn handle_import_skill(
+    Json(req): Json<SkillImportRequest>,
+) -> Json<serde_json::Value> {
+    match skill_mgr::import_from_url(&req.url).await {
+        Ok(skill) => Json(serde_json::json!({
+            "ok": true,
+            "skill": {
+                "name": skill.name,
+                "description": skill.description,
+            }
+        })),
+        Err(e) => Json(serde_json::json!({"ok": false, "error": e.to_string()})),
+    }
+}
+
 pub async fn handle_sessions(State(state): State<Arc<Mutex<AppState>>>) -> Json<Vec<serde_json::Value>> {
     let state = state.lock().await;
     let sessions = state.storage.list_sessions().unwrap_or_default();
@@ -781,6 +813,8 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .route("/api/skills/:name", put(handle_update_skill))
         .route("/api/skills/:name", delete(handle_delete_skill))
         .route("/api/skills/:name/default", post(handle_set_default_skill))
+        .route("/api/skills/search", post(handle_search_skills))
+        .route("/api/skills/import", post(handle_import_skill))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/sessions/:id", get(handle_session_messages))
         .layer(cors)

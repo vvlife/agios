@@ -6,6 +6,14 @@ use serde::{Deserialize, Serialize};
 use crate::types::ToolDef;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillCatalogItem {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
     pub description: String,
@@ -71,6 +79,95 @@ pub fn delete_skill(name: &str) -> Result<()> {
 
 pub fn get_default_skill(skills: &[Skill]) -> Option<&Skill> {
     skills.iter().find(|s| s.default).or_else(|| skills.first())
+}
+
+/// Import a skill from a URL (HTTP/HTTPS or raw GitHub URL).
+/// The URL must return a valid Skill JSON.
+pub async fn import_from_url(url: &str) -> Result<Skill> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
+    let resp = client.get(url).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("HTTP {}: {}", resp.status(), url);
+    }
+    let bytes = resp.bytes().await?;
+    let mut skill: Skill = serde_json::from_slice(&bytes)?;
+    // Deduplicate: if a skill with the same name exists, append a suffix
+    let existing = load_skills()?;
+    let mut name = skill.name.clone();
+    if existing.iter().any(|s| s.name == name) {
+        let mut i = 2;
+        while existing.iter().any(|s| s.name == format!("{}-{}", name, i)) {
+            i += 1;
+        }
+        name = format!("{}-{}", name, i);
+        skill.name = name;
+    }
+    save_skill(&skill)?;
+    Ok(skill)
+}
+
+/// Search GitHub for AGIOS skill JSON files.
+/// Uses the GitHub search API (public, unauthenticated).
+pub async fn search_github(query: &str) -> Result<Vec<SkillCatalogItem>> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let url = format!(
+        "https://api.github.com/search/code?q={}+extension:json+agios+skill&per_page=20",
+        urlencoding(&query)
+    );
+    let resp = client
+        .get(&url)
+        .header("User-Agent", "agios/0.1")
+        .header("Accept", "application/vnd.github.v3+json")
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        // If search fails (e.g. rate limited), return empty
+        return Ok(Vec::new());
+    }
+    let data: serde_json::Value = resp.json().await?;
+    let items = data["items"].as_array().ok_or_else(|| anyhow::anyhow!("Unexpected GitHub response"))?;
+    let mut results = Vec::new();
+    for item in items {
+        let path = item["path"].as_str().unwrap_or("");
+        let repo_full = item["repository"]["full_name"].as_str().unwrap_or("unknown");
+        let _html_url = item["html_url"].as_str().unwrap_or("");
+        // Derive a name from the filename (strip .json)
+        let name = path.rsplit('/').next()
+            .and_then(|f| f.strip_suffix(".json"))
+            .unwrap_or(path);
+        // Try to fetch the raw file to get the description
+        let raw_url = format!("https://raw.githubusercontent.com/{}/main/{}", repo_full, path);
+        let desc = fetch_skill_description(&raw_url).await.unwrap_or_default();
+        results.push(SkillCatalogItem {
+            name: name.to_string(),
+            description: desc,
+            source: repo_full.to_string(),
+            url: raw_url,
+        });
+    }
+    Ok(results)
+}
+
+async fn fetch_skill_description(url: &str) -> Result<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()?;
+    let resp = client.get(url).header("User-Agent", "agios/0.1").send().await?;
+    let bytes = resp.bytes().await?;
+    let skill: Skill = serde_json::from_slice(&bytes)?;
+    Ok(skill.description)
+}
+
+fn urlencoding(s: &str) -> String {
+    s.chars().map(|c| match c {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+        ' ' => "+".to_string(),
+        _ => format!("%{:02X}", c as u8),
+    }).collect()
 }
 
 pub fn display_skills(skills: &[Skill]) {

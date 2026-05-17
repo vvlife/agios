@@ -196,6 +196,18 @@ pub enum SkillCommands {
         /// Skill name to set as default
         name: String,
     },
+
+    /// Search for skills on GitHub
+    Search {
+        /// Search query
+        query: String,
+    },
+
+    /// Install/import a skill from URL or GitHub
+    Install {
+        /// URL to a skill JSON file, or github:owner/repo/path/to/file.json
+        source: String,
+    },
 }
 
 pub fn find_agios_dir() -> PathBuf {
@@ -570,6 +582,67 @@ pub fn cmd_skill_add(name: String) -> Result<()> {
 pub fn cmd_skill_remove(name: &str) -> Result<()> {
     skill_mgr::delete_skill(name)?;
     println!("✓ Skill '{}' removed", name);
+    Ok(())
+}
+
+pub async fn cmd_skill_search(query: String) -> Result<()> {
+    println!("Searching GitHub for \"{}\"...", query);
+    match skill_mgr::search_github(&query).await {
+        Ok(results) => {
+            if results.is_empty() {
+                println!("No skills found. Try a different query.");
+                return Ok(());
+            }
+            println!("Found {} skill(s):\n", results.len());
+            for (i, item) in results.iter().enumerate() {
+                println!("  {}. {} (from {})", i + 1, item.name, item.source);
+                if !item.description.is_empty() {
+                    println!("     {}", item.description);
+                }
+                println!("     Install: agios skill install \"{}\"", item.url);
+                println!();
+            }
+        }
+        Err(e) => {
+            eprintln!("Search failed: {}", e);
+            println!("Tip: You can still install a skill directly by URL:");
+            println!("  agios skill install \"https://raw.githubusercontent.com/.../skill.json\"");
+        }
+    }
+    Ok(())
+}
+
+pub async fn cmd_skill_install(source: String) -> Result<()> {
+    // Resolve github: prefix to raw URL
+    let url = if let Some(gh_path) = source.strip_prefix("github:") {
+        // github:owner/repo/path/to/file.json
+        let parts: Vec<&str> = gh_path.splitn(3, '/').collect();
+        if parts.len() < 3 {
+            anyhow::bail!("Invalid github format. Use: github:owner/repo/path/to/file.json");
+        }
+        let owner = parts[0];
+        let repo = parts[1];
+        let path = parts.get(2).unwrap_or(&"");
+        format!("https://raw.githubusercontent.com/{}/{}/main/{}", owner, repo, path)
+    } else if source.starts_with("http://") || source.starts_with("https://") {
+        source.clone()
+    } else {
+        anyhow::bail!("Unknown source format. Use a URL or github:owner/repo/path/to/file.json");
+    };
+
+    println!("Importing skill from: {}", url);
+    match skill_mgr::import_from_url(&url).await {
+        Ok(skill) => {
+            println!("✓ Imported skill: {} ({})", skill.name, skill.description);
+            if skill.default {
+                println!("  (set as default)");
+            }
+        }
+        Err(e) => {
+            eprintln!("Import failed: {}", e);
+            eprintln!("Make sure the URL points to a valid AGIOS skill JSON file.");
+        }
+    }
     Ok(())
 }
 
