@@ -501,14 +501,26 @@ async function renderSkills() {
 async function showMarketplace() {
   const pane = document.getElementById('tab-skills');
   pane.innerHTML = `<div style="margin-bottom:12px"><button id="back-skills" style="background:none;border:1px solid var(--border);color:var(--text-dim);padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px">← Back to skills</button></div>
-    <h3 style="margin-bottom:8px">Skill Marketplace</h3>
-    <p style="color:var(--text-dim);font-size:12px;margin-bottom:12px">Search GitHub for AGIOS skills or import from any URL.</p>
+    <h3 style="margin-bottom:12px">Skill Marketplace</h3>
+
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:16px">
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px">⭐ Curated Skills</div>
+      <div id="curated-list" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+    </div>
+
     <div class="add-form" style="margin-bottom:12px">
-      <input id="search-query" placeholder="Search skills..." style="flex:3" />
+      <input id="search-query" placeholder="Search all skills (curated + GitHub + installed)..." style="flex:3" />
       <button id="search-btn">Search</button>
     </div>
     <div id="marketplace-results"></div>
+
     <hr style="border-color:var(--border);margin:16px 0">
+    <p style="color:var(--text-dim);font-size:12px;margin-bottom:6px">Install by name from curated registry:</p>
+    <div class="add-form" style="margin-bottom:12px">
+      <input id="install-name" placeholder="e.g. code-review, web-dev, debug..." style="flex:2" />
+      <button id="install-name-btn">Install</button>
+    </div>
+
     <p style="color:var(--text-dim);font-size:12px;margin-bottom:6px">Or import from a direct URL:</p>
     <div class="add-form">
       <input id="import-url" placeholder="https://raw.githubusercontent.com/.../skill.json" style="flex:3" />
@@ -518,6 +530,24 @@ async function showMarketplace() {
   document.getElementById('back-skills').addEventListener('click', () => {
     renderSkills();
   });
+
+  // Show curated skills
+  const curatedList = document.getElementById('curated-list');
+  const curatedNames = ['code-review','web-dev','data-science','python-dev','git-workflow','docker-ops','debug','refactor','document','test-writer','security-audit','shell-master'];
+  for (const name of curatedNames) {
+    const chip = document.createElement('span');
+    chip.className = 'model-chip';
+    chip.style.cursor = 'pointer';
+    chip.textContent = name;
+    chip.title = 'Click to install';
+    chip.addEventListener('click', async () => {
+      chip.textContent = '...';
+      await installNamedSkill(name);
+      chip.textContent = '✓ ' + name;
+      chip.style.borderColor = 'var(--green)';
+    });
+    curatedList.appendChild(chip);
+  }
 
   document.getElementById('search-btn').addEventListener('click', async () => {
     const query = document.getElementById('search-query').value.trim();
@@ -539,30 +569,64 @@ async function showMarketplace() {
         const row = document.createElement('div');
         row.className = 'item-row';
         row.innerHTML = `<span class="name">${esc(r.name)}</span>
-          <span class="detail">${esc(r.description ? r.description.slice(0, 60) : '')}</span>
-          <button class="install-btn" data-url="${esc(r.url)}">Install</button>`;
+          <span class="detail" style="font-size:11px">${esc(r.source)} — ${esc(r.description ? r.description.slice(0, 60) : '')}</span>`;
+        if (r.source.includes('installed')) {
+          row.innerHTML += `<span class="badge" style="color:var(--green)">✓ installed</span>`;
+        } else if (r.url) {
+          row.innerHTML += `<button class="install-btn" data-url="${esc(r.url)}">Install</button>`;
+        }
         resultsDiv.appendChild(row);
-        row.querySelector('.install-btn').addEventListener('click', async function() {
-          this.textContent = '...';
-          this.disabled = true;
-          await importSkill(this.dataset.url);
-          this.textContent = '✓';
-        });
+        const btn = row.querySelector('.install-btn');
+        if (btn) {
+          btn.addEventListener('click', async function() {
+            this.textContent = '...';
+            this.disabled = true;
+            await importSkillUrl(this.dataset.url);
+            this.textContent = '✓';
+          });
+        }
       }
     } catch (_) {
       resultsDiv.innerHTML = '<p style="color:var(--red);font-size:12px">Search failed.</p>';
     }
   });
 
+  document.getElementById('install-name-btn').addEventListener('click', async () => {
+    const name = document.getElementById('install-name').value.trim();
+    if (!name) return;
+    document.getElementById('install-name-btn').textContent = '...';
+    await installNamedSkill(name);
+    document.getElementById('install-name-btn').textContent = 'Install';
+    document.getElementById('install-name').value = '';
+  });
+
   document.getElementById('import-btn').addEventListener('click', async () => {
     const url = document.getElementById('import-url').value.trim();
     if (!url) return;
-    await importSkill(url);
+    await importSkillUrl(url);
     document.getElementById('import-url').value = '';
   });
 }
 
-async function importSkill(url) {
+async function installNamedSkill(name) {
+  try {
+    const res = await fetch('/api/skills/install', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name}),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      showMarketplace();
+      renderSkills();
+    } else {
+      alert('Install failed: ' + (data.error || 'unknown error'));
+    }
+  } catch (_) {
+    alert('Install failed: network error');
+  }
+}
+
+async function importSkillUrl(url) {
   try {
     const res = await fetch('/api/skills/import', {
       method: 'POST', headers: {'Content-Type': 'application/json'},

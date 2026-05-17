@@ -586,36 +586,54 @@ pub fn cmd_skill_remove(name: &str) -> Result<()> {
 }
 
 pub async fn cmd_skill_search(query: String) -> Result<()> {
-    println!("Searching GitHub for \"{}\"...", query);
-    match skill_mgr::search_github(&query).await {
-        Ok(results) => {
-            if results.is_empty() {
-                println!("No skills found. Try a different query.");
-                return Ok(());
-            }
-            println!("Found {} skill(s):\n", results.len());
-            for (i, item) in results.iter().enumerate() {
-                println!("  {}. {} (from {})", i + 1, item.name, item.source);
-                if !item.description.is_empty() {
-                    println!("     {}", item.description);
-                }
-                println!("     Install: agios skill install \"{}\"", item.url);
-                println!();
-            }
+    println!("Searching for \"{}\"...\n", query);
+    let results = skill_mgr::search_all(&query).await;
+    if results.is_empty() {
+        println!("No skills found. Try a different query.");
+        println!("Tip: You can install a skill directly by URL or name:");
+        println!("  agios skill install code-review");
+        println!("  agios skill install https://raw.githubusercontent.com/.../skill.json");
+        return Ok(());
+    }
+    println!("Found {} skill(s):\n", results.len());
+    for (i, item) in results.iter().enumerate() {
+        let marker = match i {
+            0 => "⭐",
+            1 => "📌",
+            _ => "  ",
+        };
+        println!("  {}. {}{} {}", marker, item.name, " ".repeat((20 - item.name.len()).max(1)), item.source);
+        if !item.description.is_empty() {
+            println!("     {}", item.description);
         }
-        Err(e) => {
-            eprintln!("Search failed: {}", e);
-            println!("Tip: You can still install a skill directly by URL:");
-            println!("  agios skill install \"https://raw.githubusercontent.com/.../skill.json\"");
+        if !item.url.is_empty() {
+            println!("     Install: agios skill install \"{}\"", item.url);
+        } else {
+            println!("     (already installed)");
         }
+        println!();
     }
     Ok(())
 }
 
 pub async fn cmd_skill_install(source: String) -> Result<()> {
+    // Check if it's a simple name (no http/github prefix) → install from registry
+    if !source.starts_with("http://") && !source.starts_with("https://") && !source.starts_with("github:") && !source.starts_with("file:") {
+        println!("Looking up '{}' in skill registry...", source);
+        match skill_mgr::install_by_name(&source).await {
+            Ok(skill) => {
+                println!("✓ Installed skill: {} ({})", skill.name, skill.description);
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Registry lookup failed: {}", e);
+                println!("Falling back to URL/import mode...");
+            }
+        }
+    }
+
     // Resolve github: prefix to raw URL
     let url = if let Some(gh_path) = source.strip_prefix("github:") {
-        // github:owner/repo/path/to/file.json
         let parts: Vec<&str> = gh_path.splitn(3, '/').collect();
         if parts.len() < 3 {
             anyhow::bail!("Invalid github format. Use: github:owner/repo/path/to/file.json");
@@ -624,23 +642,19 @@ pub async fn cmd_skill_install(source: String) -> Result<()> {
         let repo = parts[1];
         let path = parts.get(2).unwrap_or(&"");
         format!("https://raw.githubusercontent.com/{}/{}/main/{}", owner, repo, path)
-    } else if source.starts_with("http://") || source.starts_with("https://") {
-        source.clone()
     } else {
-        anyhow::bail!("Unknown source format. Use a URL or github:owner/repo/path/to/file.json");
+        source.clone()
     };
 
     println!("Importing skill from: {}", url);
     match skill_mgr::import_from_url(&url).await {
         Ok(skill) => {
             println!("✓ Imported skill: {} ({})", skill.name, skill.description);
-            if skill.default {
-                println!("  (set as default)");
-            }
         }
         Err(e) => {
             eprintln!("Import failed: {}", e);
             eprintln!("Make sure the URL points to a valid AGIOS skill JSON file.");
+            eprintln!("Or try: agios skill install <name> to install from the curated registry.");
         }
     }
     Ok(())

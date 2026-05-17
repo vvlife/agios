@@ -497,8 +497,25 @@ pub struct SkillSearchRequest {
 pub async fn handle_search_skills(
     Json(req): Json<SkillSearchRequest>,
 ) -> Json<Vec<skill_mgr::SkillCatalogItem>> {
-    let results = skill_mgr::search_github(&req.query).await.unwrap_or_default();
+    let results = skill_mgr::search_all(&req.query).await;
     Json(results)
+}
+
+#[derive(Deserialize)]
+pub struct SkillInstallByNameRequest {
+    pub name: String,
+}
+
+pub async fn handle_install_skill_by_name(
+    Json(req): Json<SkillInstallByNameRequest>,
+) -> Json<serde_json::Value> {
+    match skill_mgr::install_by_name(&req.name).await {
+        Ok(skill) => Json(serde_json::json!({
+            "ok": true,
+            "skill": { "name": skill.name, "description": skill.description }
+        })),
+        Err(e) => Json(serde_json::json!({"ok": false, "error": e.to_string()})),
+    }
 }
 
 #[derive(Deserialize)]
@@ -814,6 +831,7 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .route("/api/skills/:name", delete(handle_delete_skill))
         .route("/api/skills/:name/default", post(handle_set_default_skill))
         .route("/api/skills/search", post(handle_search_skills))
+        .route("/api/skills/install", post(handle_install_skill_by_name))
         .route("/api/skills/import", post(handle_import_skill))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/sessions/:id", get(handle_session_messages))
