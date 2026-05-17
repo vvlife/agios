@@ -1,0 +1,29 @@
+[
+  {
+    "name": "opencode-zen",
+    "api_key": "sk-3UypCGPZLMzI8rOZYWlA7y8rlheC09xbVotJFbgZJY5B5ndTn930Cm3AJrrNChXZ",
+    "base_url": "https://opencode.ai/zen/v1",
+    "model": "deepseek-v4-flash-free",
+    "type": "openai-compatible",
+    "options": {
+      "fake_cc_system_prompt": false,
+      "max_retries": 0,
+      "read_timeout": 120
+    },
+    "default": false
+  },
+  {
+    "name": "claude-main",
+    "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "openrouter/free",
+    "type": "openai-compatible",
+    "options": {
+      "fake_cc_system_prompt": true,
+      "thinking_type": "adaptive",
+      "max_retries": 3,
+      "read_timeout": 180
+    },
+    "default": true
+  }
+]

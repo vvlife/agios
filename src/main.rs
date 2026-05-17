@@ -1,0 +1,55 @@
+#![allow(dead_code)]
+
+mod cli;
+mod dispatch;
+mod llm;
+mod provider;
+mod runtime;
+mod storage;
+mod tui;
+mod types;
+mod web;
+
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive(tracing::Level::WARN.into()))
+        .without_time()
+        .init();
+
+    let cli = cli::Cli::parse();
+
+    match cli.command {
+        cli::Commands::Init { api_key, model, base_url } => {
+            cli::cmd_init(api_key, model, base_url)?;
+        }
+        cli::Commands::Llm { command } => match command {
+            cli::LlmCommands::List => cli::cmd_llm_list()?,
+            cli::LlmCommands::Add { name } => cli::cmd_llm_add(name)?,
+            cli::LlmCommands::Remove { name } => cli::cmd_llm_remove(&name)?,
+            cli::LlmCommands::Default { name } => cli::cmd_llm_default(&name)?,
+        },
+        cli::Commands::Run { input, provider, model, steps, resume } => {
+            cli::cmd_run(input, provider, model, steps, resume).await?;
+        }
+        cli::Commands::Status { verbose } => {
+            cli::cmd_status(verbose)?;
+        }
+        cli::Commands::Tui { provider, model, steps } => {
+            let (api_key, api_model, base_url, opts, prov_name) = cli::resolve_provider(provider.as_deref())?;
+            let model = model.unwrap_or(api_model);
+            tui::run_tui_service(api_key, model, base_url, opts, prov_name, steps).await?;
+        }
+        cli::Commands::Web { provider, model, steps, port } => {
+            let (api_key, api_model, base_url, opts, prov_name) = cli::resolve_provider(provider.as_deref())?;
+            let model = model.unwrap_or(api_model);
+            let cfg = web::WebConfig { api_key, model, base_url, options: opts, provider_name: prov_name, max_steps: steps, port };
+            web::run_web(cfg).await?;
+        }
+    }
+
+    Ok(())
+}
