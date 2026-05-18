@@ -25,6 +25,8 @@ axum = "0.7"
 tower-http = { version = "0.5", features = ["fs", "cors"] }
 tokio-stream = "0.1"
 futures = "0.3"
+quick-xml = { version = "0.36", features = ["serialize"] }
+sha1 = "0.10"
 
 [profile.release]
 opt-level = 2

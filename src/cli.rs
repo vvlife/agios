@@ -108,6 +108,10 @@ pub enum Commands {
         /// Port to listen on
         #[arg(long, default_value = "9090")]
         port: u16,
+
+        /// WeChat Official Account token (enables /wechat endpoint)
+        #[arg(long)]
+        wechat_token: Option<String>,
     },
 }
 

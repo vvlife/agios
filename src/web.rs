@@ -32,6 +32,7 @@ pub struct WebConfig {
     pub provider_name: String,
     pub max_steps: u32,
     pub port: u16,
+    pub wechat_token: String,
 }
 
 pub struct AppState {
@@ -41,7 +42,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn provider_config(&self) -> (String, String, String, String, ProviderOptions) {
+    pub(crate) fn provider_config(&self) -> (String, String, String, String, ProviderOptions) {
         if let Some(p) = &self.current_provider {
             (p.api_key.clone(), p.model.clone(), p.base_url.clone(), p.name.clone(), p.options.clone())
         } else {
@@ -812,7 +813,7 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([axum::http::header::CONTENT_TYPE]);
 
-    let app = Router::new()
+    let mut routes = Router::new()
         .route("/", get(handle_root))
         .route("/app.js", get(handle_app_js))
         .route("/api/chat", post(handle_chat))
@@ -840,8 +841,15 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .route("/api/skills/import", post(handle_import_skill))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/sessions/:id", get(handle_session_messages))
-        .layer(cors)
-        .with_state(state);
+        .layer(cors);
+
+    if !cfg.wechat_token.is_empty() {
+        println!("   WeChat: /wechat (token: {})", cfg.wechat_token);
+        routes = routes.route("/wechat", get(crate::wechat::handle_verify))
+                       .route("/wechat", post(crate::wechat::handle_message));
+    }
+
+    let app = routes.with_state(state);
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     println!("🌐 AGIOS Web UI: http://localhost:{}", cfg.port);
