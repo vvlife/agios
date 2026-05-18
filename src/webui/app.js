@@ -329,8 +329,10 @@ document.getElementById('settings-btn').addEventListener('click', function() {
   renderSkills();
 });
 
-modalClose.addEventListener('click', () => modalOverlay.classList.remove('open'));
-modalOverlay.addEventListener('click', function(e) { if (e.target === this) this.classList.remove('open'); });
+modalClose.addEventListener('click', () => { modalOverlay.classList.remove('open'); clearWeChatPoll(); });
+modalOverlay.addEventListener('click', function(e) { if (e.target === this) { this.classList.remove('open'); clearWeChatPoll(); } });
+
+function clearWeChatPoll() { if (window.wechatPollTimer) { clearInterval(window.wechatPollTimer); window.wechatPollTimer = null; } }
 
 modalTabs.forEach(btn => {
   btn.addEventListener('click', function() {
@@ -340,6 +342,7 @@ modalTabs.forEach(btn => {
     document.getElementById('tab-' + this.dataset.tab).classList.add('active');
     if (this.dataset.tab === 'providers') renderProviders();
     if (this.dataset.tab === 'skills') renderSkills();
+    if (this.dataset.tab === 'wechat') pollWeChatQr();
   });
 });
 
@@ -735,6 +738,50 @@ async function deleteSkill(name) {
 }
 
 function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── WeChat ──
+
+let wechatPollTimer = null;
+
+async function pollWeChatQr() {
+  const qrImg = document.getElementById('qr-image');
+  const qrLoading = document.getElementById('qr-loading');
+  const statusEl = document.getElementById('wechat-status');
+  if (!qrImg) return;
+
+  if (wechatPollTimer) clearInterval(wechatPollTimer);
+
+  async function fetchQr() {
+    try {
+      const res = await fetch('/api/wechat/qr');
+      if (!res.ok) { statusEl.textContent = 'WeChat gateway not available (start with --wechat)'; return; }
+      const data = await res.json();
+      if (data.connected) {
+        statusEl.textContent = '✅ Connected as ' + data.user;
+        qrLoading.style.display = 'none';
+        qrImg.style.display = 'none';
+        if (wechatPollTimer) { clearInterval(wechatPollTimer); wechatPollTimer = null; }
+        return;
+      }
+      if (data.qrcode) {
+        qrLoading.style.display = 'none';
+        qrImg.style.display = 'inline';
+        qrImg.src = 'https://wechaty.js.org/qrcode/' + encodeURIComponent(data.qrcode);
+        statusEl.textContent = '📱 Scan QR code with WeChat';
+      } else {
+        qrLoading.style.display = 'block';
+        qrLoading.textContent = 'Waiting for WeChat gateway...';
+        qrImg.style.display = 'none';
+        statusEl.textContent = 'Starting gateway...';
+      }
+    } catch (_) {
+      statusEl.textContent = 'WeChat gateway not available';
+    }
+  }
+
+  await fetchQr();
+  wechatPollTimer = setInterval(fetchQr, 3000);
+}
 
 document.addEventListener('DOMContentLoaded', function() {
   loadProviders();

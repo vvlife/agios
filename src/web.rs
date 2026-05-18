@@ -33,12 +33,14 @@ pub struct WebConfig {
     pub max_steps: u32,
     pub port: u16,
     pub wechat_token: String,
+    pub wechat: bool,
 }
 
 pub struct AppState {
     pub cfg: WebConfig,
     pub storage: Arc<Storage>,
     pub current_provider: Option<ProviderConfig>,
+    pub wechat_channel: Option<crate::wechat::WeChatChannel>,
 }
 
 impl AppState {
@@ -806,7 +808,19 @@ pub async fn handle_dispatch_stream(
 pub async fn run_web(cfg: WebConfig) -> Result<()> {
     let agios_dir = crate::cli::find_agios_dir();
     let storage = Arc::new(Storage::new(&agios_dir)?);
-    let state = Arc::new(Mutex::new(AppState { cfg: cfg.clone(), storage, current_provider: None }));
+
+    // Optionally start WeChat channel
+    let wechat_channel = if cfg.wechat {
+        println!("📱 Starting WeChat gateway...");
+        let mut ch = crate::wechat::WeChatChannel::new(cfg.port)?;
+        ch.setup_deps().await?;
+        ch.start().await?;
+        Some(ch)
+    } else {
+        None
+    };
+
+    let state = Arc::new(Mutex::new(AppState { cfg: cfg.clone(), storage, current_provider: None, wechat_channel }));
 
     let cors = CorsLayer::new()
         .allow_origin("*".parse::<HeaderValue>().unwrap())
@@ -840,15 +854,23 @@ pub async fn run_web(cfg: WebConfig) -> Result<()> {
         .route("/api/skills/install", post(handle_install_skill_by_name))
         .route("/api/skills/import", post(handle_import_skill))
         .route("/api/sessions", get(handle_sessions))
-        .route("/api/sessions/:id", get(handle_session_messages))
-        .layer(cors);
+        .route("/api/sessions/:id", get(handle_session_messages));
 
-    if !cfg.wechat_token.is_empty() {
-        println!("   WeChat: /wechat (token: {})", cfg.wechat_token);
-        routes = routes.route("/wechat", get(crate::wechat::handle_verify))
-                       .route("/wechat", post(crate::wechat::handle_message));
+    if cfg.wechat {
+        println!("   WeChat: /api/wechat/* (QR scan mode)");
+        routes = routes
+            .route("/api/wechat/qr", get(crate::wechat::get_qr))
+            .route("/api/wechat/status", get(crate::wechat::get_status))
+            .route("/api/wechat/message", post(crate::wechat::handle_wechat_message));
     }
 
+    if !cfg.wechat_token.is_empty() {
+        println!("   WeChat (Official Account): /wechat (token: {})", cfg.wechat_token);
+        routes = routes.route("/wechat", get(crate::wechat::handle_verify_oa))
+                       .route("/wechat", post(crate::wechat::handle_message_oa));
+    }
+
+    routes = routes.layer(cors);
     let app = routes.with_state(state);
 
     let addr = format!("0.0.0.0:{}", cfg.port);

@@ -112,6 +112,10 @@ pub enum Commands {
         /// WeChat Official Account token (enables /wechat endpoint)
         #[arg(long)]
         wechat_token: Option<String>,
+
+        /// Enable WeChat personal account via QR scan (requires Node.js + wechaty)
+        #[arg(long)]
+        wechat: bool,
     },
 }
 

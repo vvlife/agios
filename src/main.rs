@@ -60,13 +60,14 @@ async fn main() -> anyhow::Result<()> {
             let model = model.unwrap_or(api_model);
             tui::run_tui_service(api_key, model, base_url, opts, prov_name, steps).await?;
         }
-        cli::Commands::Web { provider, model, steps, port, wechat_token } => {
+        cli::Commands::Web { provider, model, steps, port, wechat_token, wechat } => {
             let (api_key, api_model, base_url, opts, prov_name) = cli::resolve_provider(provider.as_deref())?;
             let model = model.unwrap_or(api_model);
             let cfg = web::WebConfig {
                 api_key, model, base_url, options: opts, provider_name: prov_name,
                 max_steps: steps, port,
                 wechat_token: wechat_token.unwrap_or_default(),
+                wechat,
             };
             web::run_web(cfg).await?;
         }
