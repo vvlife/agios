@@ -1,7 +1,7 @@
 [
   {
     "name": "opencode-zen",
-    "api_key": "sk-3UypCGPZLMzI8rOZYWlA7y8rlheC09xbVotJFbgZJY5B5ndTn930Cm3AJrrNChXZ",
+    "api_key": "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "base_url": "https://opencode.ai/zen/v1",
     "model": "deepseek-v4-flash-free",
     "type": "openai-compatible",
@@ -14,7 +14,7 @@
   },
   {
     "name": "claude-main",
-    "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "api_key": "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "base_url": "https://openrouter.ai/api/v1",
     "model": "openrouter/free",
     "type": "openai-compatible",

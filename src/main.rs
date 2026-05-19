@@ -1,7 +1,10 @@
 #![allow(dead_code)]
 
+mod agent;
+mod artifacts;
 mod cli;
 mod dispatch;
+mod group_chat;
 mod llm;
 mod provider;
 mod runtime;
@@ -9,7 +12,9 @@ mod skill;
 mod storage;
 mod tui;
 mod types;
+mod projects;
 mod wechat;
+mod watch;
 mod web;
 
 use clap::Parser;
@@ -70,6 +75,20 @@ async fn main() -> anyhow::Result<()> {
                 wechat,
             };
             web::run_web(cfg).await?;
+        }
+        cli::Commands::Watch { paths, recursive, debounce, patterns, excludes, cmd, format, json } => {
+            let opts = watch::WatchOpts {
+                paths,
+                recursive,
+                debounce_ms: debounce,
+                patterns,
+                excludes,
+                cmd,
+                json,
+                format,
+            };
+            println!("🔍 File Watcher");
+            watch::run_watch(opts).await?;
         }
     }
 

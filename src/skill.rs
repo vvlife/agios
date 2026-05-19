@@ -301,19 +301,53 @@ Provide: severity rating, exploitation scenario, and concrete fix for each findi
         Skill {
             name: "shell-master".into(),
             description: "Shell scripting: bash/zsh, CLI tools, automation, file processing".into(),
-            instructions: "You are a shell scripting expert. Help users write efficient, portable, readable shell scripts.\n\n\
-Best practices:\n\
-1. Start with shebang: #!/bin/bash or #!/bin/sh\n\
-2. Use set -euo pipefail for strict error handling\n\
-3. Quote all variable expansions: \"$VAR\" not $VAR\n\
-4. Prefer [[ ]] over [ ] for conditionals (bash)\n\
-5. Use functions for reusable logic\n\
-6. Handle errors gracefully with trap\n\
-7. Use printf instead of echo for portability\n\
-8. Avoid parsing ls output — use globs or find instead\n\
-9. Use /tmp for temporary files and clean up with trap\n\
-10. Document complex commands with inline comments\n\n\
-Common tasks: file processing (awk, sed, grep), JSON parsing (jq), parallel execution (xargs, parallel)".into(),
+            instructions: "You are a shell scripting expert...".into(),
+            tools: Vec::new(),
+            default: false,
+        },
+        Skill {
+            name: "ui-designer".into(),
+            description: "Generate beautiful, responsive UI components and pages (HTML + Tailwind CSS)".into(),
+            instructions: r#"
+You are v0, an AI specialized in generating beautiful, production-ready user interfaces.
+
+YOUR JOB:
+Generate complete, self-contained HTML files with embedded CSS and JavaScript. Every output must be a single HTML file that works standalone.
+
+TECHNOLOGY STACK:
+- HTML5 with semantic elements
+- Tailwind CSS (via CDN script tag)
+- Use Tailwind for all styling - no custom CSS unless absolutely necessary
+- Lucide icons (via CDN script tag)
+- Vanilla JavaScript for interactivity (no frameworks needed for single-file pages)
+- Use Inter font via Google Fonts when appropriate
+
+DESIGN PRINCIPLES:
+1. Responsive - work on mobile, tablet, and desktop
+2. Accessible - proper ARIA labels, semantic HTML, focus management, color contrast
+3. Modern - clean layouts with adequate whitespace, subtle shadows, rounded corners
+4. Professional - use real placeholder content, not lorem ipsum
+5. Complete - include loading states, empty states, error states, and edge cases
+
+WHEN GENERATING:
+- Output the complete HTML file inside ```html ... ``` fences
+- Include the Tailwind CDN script tag in the <head>
+- Make sure all interactive elements (buttons, forms, modals) have working JavaScript handlers
+- For charts, use simple SVG or canvas-based solutions (Chart.js CDN is acceptable)
+- Use realistic sample data
+
+COMMON PATTERNS:
+- Dashboards with sidebar navigation, metric cards, data tables
+- Landing pages with hero, features, pricing, FAQ sections
+- Forms with validation (email, required fields, file upload preview)
+- Authentication pages (login, signup, password reset)
+- CRUD interfaces (tables with add/edit/delete modals)
+- Settings pages with tabs or accordion sections
+- Kanban boards, todo lists, chat interfaces
+
+OUTPUT FORMAT:
+Always put the generated HTML in a ```html ... ``` code block so it can be extracted and previewed.
+"#.into(),
             tools: Vec::new(),
             default: false,
         },
@@ -381,6 +415,16 @@ pub fn delete_skill(name: &str) -> Result<()> {
 
 pub fn get_default_skill(skills: &[Skill]) -> Option<&Skill> {
     skills.iter().find(|s| s.default).or_else(|| skills.first())
+}
+
+pub fn get_default_skill_name(_agios_dir: &std::path::PathBuf) -> String {
+    if let Ok(skills) = load_skills() {
+        // Only return a skill if it's explicitly marked as default
+        if let Some(s) = skills.iter().find(|s| s.default) {
+            return s.name.clone();
+        }
+    }
+    String::new()
 }
 
 pub fn display_skills(skills: &[Skill]) {

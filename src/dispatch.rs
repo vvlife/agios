@@ -45,7 +45,7 @@ pub enum DispatchStreamEvent {
     StepStart { step: PlanStep },
     Thinking { step_id: usize, message: String },
     StepResult(StepResult),
-    Final { output: String },
+    Final { output: String, preview_html: Option<String> },
     Error { message: String },
 }
 
@@ -56,6 +56,7 @@ pub struct DispatchRuntime {
     provider_name: String,
     options: ProviderOptions,
     storage: Arc<Storage>,
+    pub agent_instructions: String,
 }
 
 impl DispatchRuntime {
@@ -67,7 +68,12 @@ impl DispatchRuntime {
         options: ProviderOptions,
         storage: Arc<Storage>,
     ) -> Self {
-        Self { api_key, model, base_url, provider_name, options, storage }
+        Self { api_key, model, base_url, provider_name, options, storage, agent_instructions: String::new() }
+    }
+
+    pub fn with_agent(mut self, instructions: &str) -> Self {
+        self.agent_instructions = instructions.to_string();
+        self
     }
 
     pub fn make_provider(&self) -> Box<OpenAIProvider> {
@@ -82,7 +88,11 @@ impl DispatchRuntime {
 
     pub async fn create_plan(&self, input: &str) -> Result<Vec<PlanStep>> {
         let provider = self.make_provider();
-        let system = "You are a planner agent. Break the user's request into concrete executable steps.
+        let mut system = String::new();
+        if !self.agent_instructions.is_empty() {
+            system.push_str(&format!("AGENT ROLE: {}\n\n", self.agent_instructions));
+        }
+        system.push_str("You are a planner agent. Break the user's request into concrete executable steps.
 
 Output format (use NO tools, just output the plan):
 ## Plan
@@ -92,9 +102,9 @@ Output format (use NO tools, just output the plan):
 
 Each step must be a single self-contained action an executor agent can accomplish using file read/write, shell commands, web fetch, and think tools.
 
-If the request is simple (e.g. just asking a question), output a single step that covers the entire request.";
+If the request is simple (e.g. just asking a question), output a single step that covers the entire request.");
         let messages = vec![
-            Message::system(system),
+            Message::system(&system),
             Message::user(format!("Break this into steps:\n\n{}", input)),
         ];
         let response = provider.chat(&messages, &[]).await?;
@@ -141,10 +151,15 @@ If the request is simple (e.g. just asking a question), output a single step tha
             model: self.model.clone(),
             ..Default::default()
         };
-        let context = if previous_context.is_empty() {
-            format!("Your task:\n\n{}\n\nUse your tools to accomplish this completely. Report what you did and the results.", description)
+        let role_prefix = if self.agent_instructions.is_empty() {
+            String::new()
         } else {
-            format!("Your task:\n\n{}\n\nPrevious steps already completed:\n{}\n\nUse the results above as context. Use your tools to accomplish this completely. Report what you did and the results.", description, previous_context)
+            format!("[Agent Role: {}]\n\n", self.agent_instructions)
+        };
+        let context = if previous_context.is_empty() {
+            format!("{}Your task:\n\n{}\n\nUse your tools to accomplish this completely. Report what you did and the results.", role_prefix, description)
+        } else {
+            format!("{}Your task:\n\n{}\n\nPrevious steps already completed:\n{}\n\nUse the results above as context. Use your tools to accomplish this completely. Report what you did and the results.", role_prefix, description, previous_context)
         };
         config.system_prompt = context.clone();
         let provider = self.make_provider();
@@ -164,11 +179,29 @@ If the request is simple (e.g. just asking a question), output a single step tha
     pub async fn compile_results(&self, input: &str, results: &[StepResult]) -> Result<String> {
         let provider = self.make_provider();
         let mut summary = String::new();
+        let mut html_files: Vec<String> = Vec::new();
         for (i, r) in results.iter().enumerate() {
+            // Track HTML file paths from step output
+            for line in r.output.lines() {
+                if line.contains(".html") && line.contains("Wrote") {
+                    if let Some(path) = line.split(" to ").nth(1) {
+                        let path = path.trim();
+                        if path.ends_with(".html") && !html_files.contains(&path.to_string()) {
+                            html_files.push(path.to_string());
+                        }
+                    }
+                }
+            }
             summary.push_str(&format!("Step {}: {}\nStatus: {}\nOutput:\n{}\n\n",
                 i + 1, r.step.description,
                 if r.success { "SUCCESS" } else { "FAILED" },
                 r.output));
+        }
+        // Read generated HTML files and append to summary
+        for path in &html_files {
+            if let Ok(content) = std::fs::read_to_string(path) {
+                summary.push_str(&format!("Generated file {}:\n```html\n{}\n```\n\n", path, content));
+            }
         }
         let messages = vec![
             Message::system("You are a compiler. Synthesize the execution results into a clear, complete final answer for the user. Include key facts, code, and results."),
@@ -176,6 +209,28 @@ If the request is simple (e.g. just asking a question), output a single step tha
         ];
         let response = provider.chat(&messages, &[]).await?;
         Ok(response.content.unwrap_or_else(|| "No output generated.".into()))
+    }
+
+    fn scan_html_outputs(&self) -> Option<String> {
+        let dirs = [".", "/tmp"];
+        let mut all_html = String::new();
+        for dir in &dirs {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) == Some("html") {
+                        if let Ok(content) = std::fs::read_to_string(&path) {
+                            if content.contains("<html") || content.contains("<!DOCTYPE") {
+                                all_html.push_str(&format!("<!-- {} -->\n", path.display()));
+                                all_html.push_str(&content);
+                                all_html.push_str("\n\n");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if all_html.is_empty() { None } else { Some(all_html) }
     }
 
     pub async fn run_streamed(&self, input: &str, tx: tokio::sync::mpsc::Sender<DispatchStreamEvent>) -> Result<()> {
@@ -222,12 +277,43 @@ If the request is simple (e.g. just asking a question), output a single step tha
                 } else {
                     output
                 };
-                tx.send(DispatchStreamEvent::Final { output }).await.ok();
+                let preview_html = scan_html_dirs(&[".", "/tmp"]);
+                tx.send(DispatchStreamEvent::Final { output, preview_html }).await.ok();
             }
             Err(e) => {
                 tx.send(DispatchStreamEvent::Error { message: format!("Compilation failed: {}", e) }).await.ok();
             }
         }
         Ok(())
+    }
+}
+
+fn scan_html_dirs(dirs: &[&str]) -> Option<String> {
+    let mut all_html = String::new();
+    for dir in dirs {
+        scan_dir_recursive(std::path::Path::new(dir), &mut all_html, 0);
+    }
+    if all_html.is_empty() { None } else { Some(all_html) }
+}
+
+fn scan_dir_recursive(dir: &std::path::Path, acc: &mut String, depth: usize) {
+    if depth > 3 { return; }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if !path.file_name().map_or(true, |n| n.to_string_lossy().starts_with('.')) {
+                    scan_dir_recursive(&path, acc, depth + 1);
+                }
+            } else if path.extension().and_then(|s| s.to_str()) == Some("html") {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    if content.contains("<html") || content.contains("<!DOCTYPE") {
+                        acc.push_str(&format!("<!-- {} -->\n", path.display()));
+                        acc.push_str(&content);
+                        acc.push_str("\n\n");
+                    }
+                }
+            }
+        }
     }
 }

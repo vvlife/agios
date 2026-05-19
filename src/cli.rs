@@ -117,6 +117,41 @@ pub enum Commands {
         #[arg(long)]
         wechat: bool,
     },
+
+    /// Watch files and react to changes
+    Watch {
+        /// Paths to watch (files or directories)
+        #[arg(default_values = ["."])]
+        paths: Vec<PathBuf>,
+
+        /// Recurse into subdirectories (default: true)
+        #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+        recursive: bool,
+
+        /// Debounce window in milliseconds
+        #[arg(long, default_value = "300")]
+        debounce: u64,
+
+        /// Glob pattern(s) to include (e.g. "*.rs")
+        #[arg(long = "pattern", short = 'p')]
+        patterns: Vec<String>,
+
+        /// Glob pattern(s) to exclude
+        #[arg(long = "exclude", short = 'e')]
+        excludes: Vec<String>,
+
+        /// Shell command to run on changes
+        #[arg(long, short = 'c')]
+        cmd: Option<String>,
+
+        /// Output format template: {path}, {event}, {timestamp}
+        #[arg(long, default_value = "{event} {path}")]
+        format: String,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
